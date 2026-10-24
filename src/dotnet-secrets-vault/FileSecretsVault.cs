@@ -301,9 +301,30 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyCollection<string>> ListKeysAsync(CancellationToken cancellationToken = default)
+    /// <remarks>
+    /// Keys are returned in ordinal order (<see cref="StringComparer.Ordinal"/>).
+    /// No secret values are decrypted; the result is a snapshot taken under the vault lock.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
+    public async Task<IReadOnlyCollection<string>> ListKeysAsync(CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_gate is null || _document is null)
+        {
+            throw new InvalidOperationException("The vault is not open. Use FileSecretsVault.OpenAsync to create one.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            return _document.Secrets.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <inheritdoc />
