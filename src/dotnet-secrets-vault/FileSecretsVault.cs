@@ -271,9 +271,33 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
-    public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
+    /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
+    /// <exception cref="VaultException">Thrown when the vault file cannot be written.</exception>
+    public async Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_gate is null || _document is null || _store is null)
+        {
+            throw new InvalidOperationException("The vault is not open. Use FileSecretsVault.OpenAsync to create one.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!_document.Secrets.Remove(key))
+            {
+                return false;
+            }
+
+            await SaveAsync(cancellationToken);
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <inheritdoc />
