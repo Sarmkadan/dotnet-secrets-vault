@@ -20,16 +20,22 @@ public sealed class Pbkdf2KeyDerivation : IKeyDerivation
     /// </summary>
     public const int SaltSize = 16;
 
+    private const int MinIterations = 1_000;
+
+    private const int MinSaltLength = 8;
+
+    private const int MaxKeyLength = 64;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="Pbkdf2KeyDerivation"/> class.
     /// </summary>
-    /// <param name="iterations">PBKDF2 iteration count. Must be at least 1.</param>
+    /// <param name="iterations">PBKDF2 iteration count. Must be at least 1000.</param>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// Thrown when <paramref name="iterations"/> is less than 1.
+    /// Thrown when <paramref name="iterations"/> is less than 1000.
     /// </exception>
     public Pbkdf2KeyDerivation(int iterations = DefaultIterations)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(iterations, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(iterations, MinIterations, nameof(iterations));
 
         Iterations = iterations;
     }
@@ -46,11 +52,28 @@ public sealed class Pbkdf2KeyDerivation : IKeyDerivation
     public byte[] GenerateSalt() => RandomNumberGenerator.GetBytes(SaltSize);
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="passphrase"/> is empty, or when <paramref name="salt"/> is shorter than 8 bytes.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// Thrown when <paramref name="keyLength"/> is not a positive value supported by PBKDF2.
+    /// Thrown when <paramref name="keyLength"/> is less than 1 or greater than 64.
     /// </exception>
     public byte[] DeriveKey(ReadOnlySpan<char> passphrase, ReadOnlySpan<byte> salt, int keyLength)
     {
+        // Validate before renting the password buffer so that rejected calls never touch key material.
+        if (passphrase.IsEmpty)
+        {
+            throw new ArgumentException("Passphrase must not be empty.", nameof(passphrase));
+        }
+
+        if (salt.Length < MinSaltLength)
+        {
+            throw new ArgumentException($"Salt must be at least {MinSaltLength} bytes.", nameof(salt));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(keyLength, 0, nameof(keyLength));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(keyLength, MaxKeyLength, nameof(keyLength));
+
         var byteCount = Encoding.UTF8.GetByteCount(passphrase);
         var passwordBuffer = ArrayPool<byte>.Shared.Rent(byteCount);
 
