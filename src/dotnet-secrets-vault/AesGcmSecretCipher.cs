@@ -23,8 +23,13 @@ public sealed class AesGcmSecretCipher : ISecretCipher
     public string AlgorithmId => "aes-256-gcm";
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="key"/> is not 16, 24 or 32 bytes long.
+    /// </exception>
     public byte[] Encrypt(ReadOnlySpan<byte> key, ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> associatedData = default)
     {
+        ValidateKey(key);
+
         var nonce = new byte[NonceSize];
         RandomNumberGenerator.Fill(nonce);
 
@@ -39,15 +44,27 @@ public sealed class AesGcmSecretCipher : ISecretCipher
         return blob;
     }
 
+    private static void ValidateKey(ReadOnlySpan<byte> key)
+    {
+        if (key.Length is not (16 or 24 or 32))
+        {
+            throw new ArgumentException("Key must be 16, 24 or 32 bytes (AES-128, AES-192 or AES-256).", nameof(key));
+        }
+    }
+
     /// <inheritdoc />
-    /// <exception cref="CryptographicException">
-    /// Thrown when the blob is too short to contain a nonce and tag, or when authentication fails.
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="key"/> is not 16, 24 or 32 bytes long, or when <paramref name="blob"/>
+    /// is shorter than <see cref="NonceSize"/> + <see cref="TagSize"/>.
     /// </exception>
+    /// <exception cref="CryptographicException">Thrown when authentication fails.</exception>
     public byte[] Decrypt(ReadOnlySpan<byte> key, ReadOnlySpan<byte> blob, ReadOnlySpan<byte> associatedData = default)
     {
+        ValidateKey(key);
+
         if (blob.Length < NonceSize + TagSize)
         {
-            throw new CryptographicException("Encrypted blob is too short to contain a nonce and authentication tag.");
+            throw new ArgumentException("blob is too short to contain nonce and tag", nameof(blob));
         }
 
         var nonce = blob[..NonceSize];

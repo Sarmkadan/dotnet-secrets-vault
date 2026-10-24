@@ -55,7 +55,7 @@ internal static class KeyVerifier
                 throw new VaultException(WrongPassphraseMessage);
             }
         }
-        catch (CryptographicException ex)
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
         {
             throw new VaultException(WrongPassphraseMessage, ex);
         }

@@ -236,7 +236,7 @@ public sealed class FileSecretsVault : ISecretsVault
                 var blob = Convert.FromBase64String(encoded);
                 plaintext = _cipher.Decrypt(_masterKey, blob, Encoding.UTF8.GetBytes(key));
             }
-            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
             {
                 throw new VaultException($"Secret '{key}' is corrupt or was encrypted under a different key", ex);
             }
@@ -424,7 +424,7 @@ public sealed class FileSecretsVault : ISecretsVault
                     {
                         plaintext = _cipher.Decrypt(_masterKey, Convert.FromBase64String(encoded), associatedData);
                     }
-                    catch (Exception ex) when (ex is CryptographicException or FormatException)
+                    catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
                     {
                         throw new VaultException("Rotation failed: an existing secret could not be decrypted", ex);
                     }
