@@ -234,9 +234,40 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
-    public Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
+    /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
+    /// <exception cref="VaultException">Thrown when the vault file cannot be written.</exception>
+    public async Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_gate is null || _document is null || _cipher is null || _masterKey is null || _store is null)
+        {
+            throw new InvalidOperationException("The vault is not open. Use FileSecretsVault.OpenAsync to create one.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var plaintext = Encoding.UTF8.GetBytes(value);
+            byte[] blob;
+            try
+            {
+                blob = _cipher.Encrypt(_masterKey, plaintext, Encoding.UTF8.GetBytes(key));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+
+            _document.Secrets[key] = Convert.ToBase64String(blob);
+
+            await SaveAsync(cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <inheritdoc />
@@ -255,6 +286,17 @@ public sealed class FileSecretsVault : ISecretsVault
     public Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
     {
         throw new NotImplementedException();
+    }
+
+    /// <summary>
+    /// Serializes the in-memory document and writes it to the vault file.
+    /// Must be called while holding <see cref="_gate"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes once the vault file has been written.</returns>
+    private Task SaveAsync(CancellationToken cancellationToken)
+    {
+        return _store!.WriteAsync(_document!.Serialize(), cancellationToken);
     }
 
     /// <inheritdoc />
