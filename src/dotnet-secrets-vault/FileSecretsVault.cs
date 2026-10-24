@@ -55,10 +55,12 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <param name="options">Vault configuration.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>An unlocked vault instance.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="options"/> fails validation.</exception>
     /// <exception cref="VaultException">Thrown when the file is corrupt or the passphrase is wrong.</exception>
     public static async Task<FileSecretsVault> OpenAsync(SecretsVaultOptions options, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        SecretsVaultOptionsValidator.Validate(options);
 
         var passphrase = PassphraseResolver.Resolve(options);
         var cipher = options.Cipher ?? new AesGcmSecretCipher();

@@ -18,4 +18,22 @@ public class SecretsVaultOptionsTests
     {
         Assert.Throws<ArgumentNullException>(() => new FileSecretsVault(null!));
     }
+
+    [Fact]
+    public void Validate_InvalidKeyLength_Throws()
+    {
+        var options = new SecretsVaultOptions { KeyLength = 20 };
+
+        var ex = Assert.Throws<ArgumentException>(() => options.Validate());
+
+        Assert.Contains("16, 24, 32", ex.Message);
+    }
+
+    [Fact]
+    public void Validate_EmptyFilePath_Throws()
+    {
+        var options = new SecretsVaultOptions { FilePath = "   " };
+
+        Assert.Throws<ArgumentException>(() => options.Validate());
+    }
 }

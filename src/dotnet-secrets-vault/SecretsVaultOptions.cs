@@ -45,4 +45,16 @@ public sealed class SecretsVaultOptions
     /// Gets or sets whether writes are performed atomically (write to temp file, then rename).
     /// </summary>
     public bool AtomicWrites { get; set; } = true;
+
+    /// <summary>
+    /// Validates this configuration.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <see cref="FilePath"/> or <see cref="PassphraseEnvironmentVariable"/> is null or whitespace,
+    /// or <see cref="KeyLength"/> is not 16, 24 or 32.
+    /// </exception>
+    public void Validate()
+    {
+        SecretsVaultOptionsValidator.Validate(this);
+    }
 }
