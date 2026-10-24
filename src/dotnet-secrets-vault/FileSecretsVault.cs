@@ -11,8 +11,8 @@ namespace DotnetSecretsVault;
 public sealed class FileSecretsVault : ISecretsVault
 {
     private readonly SecretsVaultOptions _options;
-    private readonly byte[]? _masterKey;
-    private readonly VaultDocument? _document;
+    private byte[]? _masterKey;
+    private VaultDocument? _document;
     private readonly VaultFileStore? _store;
     private readonly ISecretCipher? _cipher;
     private readonly IKeyDerivation? _kdf;
@@ -328,9 +328,100 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
-    public Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
+    /// <remarks>
+    /// Every secret is decrypted with the current master key and re-encrypted under a key derived from
+    /// <paramref name="newPassphrase"/> and a fresh salt. The vault file is written before the in-memory
+    /// state switches to the new key, so a failed write leaves the vault usable with the old passphrase.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="newPassphrase"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
+    /// <exception cref="VaultException">Thrown when an existing secret cannot be decrypted or the vault file cannot be written.</exception>
+    public async Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(newPassphrase);
+
+        if (_gate is null || _document is null || _cipher is null || _kdf is null || _masterKey is null || _store is null)
+        {
+            throw new InvalidOperationException("The vault is not open. Use FileSecretsVault.OpenAsync to create one.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var salt = _kdf.GenerateSalt();
+            var newKey = _kdf.DeriveKey(newPassphrase, salt, _options.KeyLength);
+            var committed = false;
+
+            try
+            {
+                var rotatedSecrets = new Dictionary<string, string>(_document.Secrets.Count, StringComparer.Ordinal);
+                foreach (var (key, encoded) in _document.Secrets)
+                {
+                    var associatedData = Encoding.UTF8.GetBytes(key);
+                    byte[] plaintext;
+                    try
+                    {
+                        plaintext = _cipher.Decrypt(_masterKey, Convert.FromBase64String(encoded), associatedData);
+                    }
+                    catch (Exception ex) when (ex is CryptographicException or FormatException)
+                    {
+                        throw new VaultException("Rotation failed: an existing secret could not be decrypted", ex);
+                    }
+
+                    try
+                    {
+                        rotatedSecrets[key] = Convert.ToBase64String(_cipher.Encrypt(newKey, plaintext, associatedData));
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(plaintext);
+                    }
+                }
+
+                var checkValue = KeyVerifier.CreateCheckValue(_cipher, newKey);
+                var header = VaultHeader.Create(
+                    _kdf,
+                    _cipher,
+                    salt,
+                    _options.KeyLength,
+                    checkValue,
+                    (_kdf as Pbkdf2KeyDerivation)?.Iterations);
+
+                var previousDocument = _document;
+                _document = new VaultDocument
+                {
+                    Header = header,
+                    Secrets = rotatedSecrets,
+                };
+
+                try
+                {
+                    await SaveAsync(cancellationToken);
+                }
+                catch
+                {
+                    _document = previousDocument;
+                    throw;
+                }
+
+                CryptographicOperations.ZeroMemory(_masterKey);
+                _masterKey = newKey;
+                committed = true;
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    CryptographicOperations.ZeroMemory(newKey);
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>
