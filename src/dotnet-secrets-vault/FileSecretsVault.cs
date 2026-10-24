@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace DotnetSecretsVault;
 
 /// <summary>
@@ -8,6 +10,12 @@ namespace DotnetSecretsVault;
 public sealed class FileSecretsVault : ISecretsVault
 {
     private readonly SecretsVaultOptions _options;
+    private readonly byte[]? _masterKey;
+    private readonly VaultDocument? _document;
+    private readonly VaultFileStore? _store;
+    private readonly ISecretCipher? _cipher;
+    private readonly IKeyDerivation? _kdf;
+    private readonly SemaphoreSlim? _gate;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileSecretsVault"/> class.
@@ -20,15 +28,160 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <summary>
+    /// Initializes an unlocked vault from state already produced by <see cref="OpenAsync"/>.
+    /// </summary>
+    private FileSecretsVault(
+        SecretsVaultOptions options,
+        byte[] masterKey,
+        VaultDocument document,
+        VaultFileStore store,
+        ISecretCipher cipher,
+        IKeyDerivation kdf)
+    {
+        _options = options;
+        _masterKey = masterKey;
+        _document = document;
+        _store = store;
+        _cipher = cipher;
+        _kdf = kdf;
+        _gate = new SemaphoreSlim(1, 1);
+    }
+
+    /// <summary>
     /// Opens (or creates, depending on <see cref="SecretsVaultOptions.CreateIfMissing"/>) a vault and unlocks it.
     /// </summary>
     /// <param name="options">Vault configuration.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>An unlocked vault instance.</returns>
     /// <exception cref="VaultException">Thrown when the file is corrupt or the passphrase is wrong.</exception>
-    public static Task<FileSecretsVault> OpenAsync(SecretsVaultOptions options, CancellationToken cancellationToken = default)
+    public static async Task<FileSecretsVault> OpenAsync(SecretsVaultOptions options, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        ArgumentNullException.ThrowIfNull(options);
+
+        var passphrase = PassphraseResolver.Resolve(options);
+        var cipher = options.Cipher ?? new AesGcmSecretCipher();
+        var kdf = options.KeyDerivation ?? new Pbkdf2KeyDerivation();
+        var store = new VaultFileStore(options.FilePath, options.AtomicWrites);
+
+        var fileBytes = await store.ReadAsync(cancellationToken);
+        if (fileBytes is null)
+        {
+            if (!options.CreateIfMissing)
+            {
+                throw new VaultException($"Vault file '{options.FilePath}' does not exist");
+            }
+
+            return await CreateAsync(options, passphrase, cipher, kdf, store, cancellationToken);
+        }
+
+        return Unlock(options, passphrase, fileBytes, cipher, kdf, store);
+    }
+
+    /// <summary>
+    /// Creates a new empty vault file protected by a master key derived from <paramref name="passphrase"/>.
+    /// </summary>
+    private static async Task<FileSecretsVault> CreateAsync(
+        SecretsVaultOptions options,
+        string passphrase,
+        ISecretCipher cipher,
+        IKeyDerivation kdf,
+        VaultFileStore store,
+        CancellationToken cancellationToken)
+    {
+        var salt = kdf.GenerateSalt();
+        var masterKey = kdf.DeriveKey(passphrase, salt, options.KeyLength);
+
+        try
+        {
+            var checkValue = KeyVerifier.CreateCheckValue(cipher, masterKey);
+            var header = VaultHeader.Create(
+                kdf,
+                cipher,
+                salt,
+                options.KeyLength,
+                checkValue,
+                (kdf as Pbkdf2KeyDerivation)?.Iterations);
+
+            var document = new VaultDocument
+            {
+                Header = header,
+                Secrets = new Dictionary<string, string>(StringComparer.Ordinal),
+            };
+
+            await store.WriteAsync(document.Serialize(), cancellationToken);
+
+            return new FileSecretsVault(options, masterKey, document, store, cipher, kdf);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(masterKey);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Parses an existing vault file, checks that it was written with the configured algorithms and
+    /// verifies that <paramref name="passphrase"/> derives the correct master key.
+    /// </summary>
+    private static FileSecretsVault Unlock(
+        SecretsVaultOptions options,
+        string passphrase,
+        byte[] fileBytes,
+        ISecretCipher cipher,
+        IKeyDerivation kdf,
+        VaultFileStore store)
+    {
+        var document = VaultDocument.Deserialize(fileBytes);
+        var header = document.Header;
+
+        if (header.KdfAlgorithmId != kdf.AlgorithmId)
+        {
+            throw new VaultException(
+                $"Vault was created with KDF '{header.KdfAlgorithmId}' but the configured KDF is '{kdf.AlgorithmId}'");
+        }
+
+        if (header.CipherAlgorithmId != cipher.AlgorithmId)
+        {
+            throw new VaultException(
+                $"Vault was created with cipher '{header.CipherAlgorithmId}' but the configured cipher is '{cipher.AlgorithmId}'");
+        }
+
+        if (header.KeyLength <= 0)
+        {
+            throw new VaultException($"Vault header has an invalid key length {header.KeyLength}");
+        }
+
+        var salt = DecodeHeaderField(header.Salt, "salt");
+        var checkValue = DecodeHeaderField(header.CheckValue, "check value");
+
+        var masterKey = kdf.DeriveKey(passphrase, salt, header.KeyLength);
+
+        try
+        {
+            KeyVerifier.Verify(cipher, masterKey, checkValue);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(masterKey);
+            throw;
+        }
+
+        return new FileSecretsVault(options, masterKey, document, store, cipher, kdf);
+    }
+
+    /// <summary>
+    /// Decodes a base64 field of the vault header, reporting a <see cref="VaultException"/> for corrupt values.
+    /// </summary>
+    private static byte[] DecodeHeaderField(string value, string fieldName)
+    {
+        try
+        {
+            return Convert.FromBase64String(value);
+        }
+        catch (FormatException ex)
+        {
+            throw new VaultException($"Vault header {fieldName} is not valid base64", ex);
+        }
     }
 
     /// <inheritdoc />
