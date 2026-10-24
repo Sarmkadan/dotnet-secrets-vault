@@ -25,10 +25,12 @@ public sealed class InMemorySecretsVault : ISecretsVault
     /// <param name="key">Secret key (case-sensitive).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The plaintext value, or <c>null</c> when the key is absent.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     public Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)
@@ -45,10 +47,12 @@ public sealed class InMemorySecretsVault : ISecretsVault
     /// <param name="key">Secret key (case-sensitive).</param>
     /// <param name="value">Plaintext value to store.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> or <paramref name="value"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     public Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(value);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -67,10 +71,12 @@ public sealed class InMemorySecretsVault : ISecretsVault
     /// <param name="key">Secret key to remove.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><c>true</c> when a secret was removed; <c>false</c> when the key was absent.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)
@@ -106,10 +112,12 @@ public sealed class InMemorySecretsVault : ISecretsVault
     /// </summary>
     /// <param name="newPassphrase">The new passphrase; accepted for interface compatibility and ignored.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="newPassphrase"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="newPassphrase"/> is empty.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     public Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(newPassphrase);
+        ArgumentException.ThrowIfNullOrEmpty(newPassphrase);
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)

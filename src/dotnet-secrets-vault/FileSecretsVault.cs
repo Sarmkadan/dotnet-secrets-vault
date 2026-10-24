@@ -58,10 +58,19 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">Thrown when <paramref name="options"/> fails validation.</exception>
     /// <exception cref="VaultException">Thrown when the file is corrupt or the passphrase is wrong.</exception>
-    public static async Task<FileSecretsVault> OpenAsync(SecretsVaultOptions options, CancellationToken cancellationToken = default)
+    public static Task<FileSecretsVault> OpenAsync(SecretsVaultOptions options, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
         SecretsVaultOptionsValidator.Validate(options);
 
+        return OpenCoreAsync(options, cancellationToken);
+    }
+
+    /// <summary>
+    /// Performs the file I/O and key verification for <see cref="OpenAsync"/> once the options have been validated.
+    /// </summary>
+    private static async Task<FileSecretsVault> OpenCoreAsync(SecretsVaultOptions options, CancellationToken cancellationToken)
+    {
         var passphrase = PassphraseResolver.Resolve(options);
         var cipher = options.Cipher ?? new AesGcmSecretCipher();
         var kdf = options.KeyDerivation ?? new Pbkdf2KeyDerivation();
@@ -189,10 +198,22 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
     /// <exception cref="VaultException">Thrown when the stored value is corrupt or was encrypted under a different key.</exception>
-    public async Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
+    public Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
+        return GetCoreAsync(key, cancellationToken);
+    }
+
+    /// <summary>
+    /// Decrypts the secret stored under <paramref name="key"/> once its arguments have been validated.
+    /// </summary>
+    private async Task<string?> GetCoreAsync(string key, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
 
@@ -236,10 +257,23 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> or <paramref name="value"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
     /// <exception cref="VaultException">Thrown when the vault file cannot be written.</exception>
-    public async Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
+    public Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentNullException.ThrowIfNull(value);
+
+        return SetCoreAsync(key, value, cancellationToken);
+    }
+
+    /// <summary>
+    /// Encrypts and persists the secret once its arguments have been validated.
+    /// </summary>
+    private async Task SetCoreAsync(string key, string value, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
 
@@ -273,10 +307,22 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
     /// <exception cref="VaultException">Thrown when the vault file cannot be written.</exception>
-    public async Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
+    public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
+        return RemoveCoreAsync(key, cancellationToken);
+    }
+
+    /// <summary>
+    /// Deletes the secret once its arguments have been validated.
+    /// </summary>
+    private async Task<bool> RemoveCoreAsync(string key, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
 
@@ -337,12 +383,23 @@ public sealed class FileSecretsVault : ISecretsVault
     /// </remarks>
     /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="newPassphrase"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="newPassphrase"/> is empty.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
     /// <exception cref="VaultException">Thrown when an existing secret cannot be decrypted or the vault file cannot be written.</exception>
-    public async Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
+    public Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(newPassphrase);
+
+        return RotateCoreAsync(newPassphrase, cancellationToken);
+    }
+
+    /// <summary>
+    /// Re-encrypts the vault under a key derived from <paramref name="newPassphrase"/> once its arguments have been validated.
+    /// </summary>
+    private async Task RotateCoreAsync(string newPassphrase, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        ArgumentNullException.ThrowIfNull(newPassphrase);
 
         if (_gate is null || _document is null || _cipher is null || _kdf is null || _masterKey is null || _store is null)
         {
