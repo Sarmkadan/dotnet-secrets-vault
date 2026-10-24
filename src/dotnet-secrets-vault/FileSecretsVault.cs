@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 
 namespace DotnetSecretsVault;
 
@@ -16,6 +17,7 @@ public sealed class FileSecretsVault : ISecretsVault
     private readonly ISecretCipher? _cipher;
     private readonly IKeyDerivation? _kdf;
     private readonly SemaphoreSlim? _gate;
+    private bool _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileSecretsVault"/> class.
@@ -185,9 +187,50 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <inheritdoc />
-    public Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
+    /// <exception cref="ObjectDisposedException">Thrown when the vault has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
+    /// <exception cref="VaultException">Thrown when the stored value is corrupt or was encrypted under a different key.</exception>
+    public async Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_gate is null || _document is null || _cipher is null || _masterKey is null)
+        {
+            throw new InvalidOperationException("The vault is not open. Use FileSecretsVault.OpenAsync to create one.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!_document.Secrets.TryGetValue(key, out var encoded))
+            {
+                return null;
+            }
+
+            byte[] plaintext;
+            try
+            {
+                var blob = Convert.FromBase64String(encoded);
+                plaintext = _cipher.Decrypt(_masterKey, blob, Encoding.UTF8.GetBytes(key));
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            {
+                throw new VaultException($"Secret '{key}' is corrupt or was encrypted under a different key", ex);
+            }
+
+            try
+            {
+                return Encoding.UTF8.GetString(plaintext);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <inheritdoc />
@@ -217,6 +260,7 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <inheritdoc />
     public ValueTask DisposeAsync()
     {
-        throw new NotImplementedException();
+        _disposed = true;
+        return ValueTask.CompletedTask;
     }
 }
