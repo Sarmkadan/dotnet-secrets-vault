@@ -192,7 +192,7 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <exception cref="VaultException">Thrown when the stored value is corrupt or was encrypted under a different key.</exception>
     public async Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_gate is null || _document is null || _cipher is null || _masterKey is null)
         {
@@ -239,7 +239,7 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <exception cref="VaultException">Thrown when the vault file cannot be written.</exception>
     public async Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_gate is null || _document is null || _cipher is null || _masterKey is null || _store is null)
         {
@@ -276,7 +276,7 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <exception cref="VaultException">Thrown when the vault file cannot be written.</exception>
     public async Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_gate is null || _document is null || _store is null)
         {
@@ -309,7 +309,7 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <exception cref="InvalidOperationException">Thrown when the vault was not opened with <see cref="OpenAsync"/>.</exception>
     public async Task<IReadOnlyCollection<string>> ListKeysAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         if (_gate is null || _document is null)
         {
@@ -339,7 +339,7 @@ public sealed class FileSecretsVault : ISecretsVault
     /// <exception cref="VaultException">Thrown when an existing secret cannot be decrypted or the vault file cannot be written.</exception>
     public async Task RotateAsync(string newPassphrase, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(newPassphrase);
 
         if (_gate is null || _document is null || _cipher is null || _kdf is null || _masterKey is null || _store is null)
@@ -435,10 +435,37 @@ public sealed class FileSecretsVault : ISecretsVault
         return _store!.WriteAsync(_document!.Serialize(), cancellationToken);
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Releases the master key and the decrypted in-memory document, then disposes the lock.
+    /// Calling this method more than once has no further effect.
+    /// </summary>
+    /// <returns>A completed task.</returns>
     public ValueTask DisposeAsync()
     {
+        if (_disposed)
+        {
+            return ValueTask.CompletedTask;
+        }
+
         _disposed = true;
+
+        if (_masterKey is not null)
+        {
+            CryptographicOperations.ZeroMemory(_masterKey);
+            _masterKey = null;
+        }
+
+        _document?.Secrets.Clear();
+        _gate?.Dispose();
+
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Throws <see cref="ObjectDisposedException"/> if the vault has been disposed.
+    /// </summary>
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 }
