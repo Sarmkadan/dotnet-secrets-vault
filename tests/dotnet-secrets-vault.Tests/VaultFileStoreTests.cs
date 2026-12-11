@@ -28,6 +28,42 @@ public sealed class VaultFileStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadAsync_FileLargerThanLimit_ThrowsVaultException()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllBytesAsync(VaultPath, new byte[2048]);
+        var store = new VaultFileStore(VaultPath, atomicWrites: true, maxBytes: 1024);
+
+        await Assert.ThrowsAsync<VaultException>(() => store.ReadAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReadAsync_FileExactlyAtLimit_ReturnsBytes()
+    {
+        Directory.CreateDirectory(_directory);
+        var contents = new byte[1024];
+        Random.Shared.NextBytes(contents);
+        await File.WriteAllBytesAsync(VaultPath, contents);
+        var store = new VaultFileStore(VaultPath, atomicWrites: true, maxBytes: 1024);
+
+        var content = await store.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(contents, content);
+    }
+
+    [Fact]
+    public async Task ReadAsync_EmptyFile_ReturnsEmptyArray()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllBytesAsync(VaultPath, []);
+        var store = new VaultFileStore(VaultPath, atomicWrites: true);
+
+        var content = await store.ReadAsync(CancellationToken.None);
+
+        Assert.Empty(content!);
+    }
+
+    [Fact]
     public async Task WriteAsync_ThenReadAsync_RoundTrips()
     {
         var store = new VaultFileStore(VaultPath, atomicWrites: true);

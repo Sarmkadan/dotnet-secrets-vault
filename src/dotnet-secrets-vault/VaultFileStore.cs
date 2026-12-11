@@ -9,8 +9,17 @@ namespace DotnetSecretsVault;
 /// When <c>true</c>, writes go to a sibling temporary file that is then moved over <paramref name="path"/>.
 /// When <c>false</c>, the vault file is written in place.
 /// </param>
-internal sealed class VaultFileStore(string path, bool atomicWrites)
+/// <param name="maxBytes">
+/// Largest vault file, in bytes, that <see cref="ReadAsync"/> will load. Larger files are rejected with a
+/// <see cref="VaultException"/> before their contents are buffered.
+/// </param>
+internal sealed class VaultFileStore(string path, bool atomicWrites, long maxBytes = VaultFileStore.MaxVaultFileBytes)
 {
+    /// <summary>
+    /// Default upper bound, in bytes, on the vault file size that is read into memory (64 MiB).
+    /// </summary>
+    internal const long MaxVaultFileBytes = 64L * 1024 * 1024;
+
     /// <summary>
     /// Gets a value indicating whether the vault file currently exists on disk.
     /// </summary>
@@ -21,7 +30,9 @@ internal sealed class VaultFileStore(string path, bool atomicWrites)
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The file contents, or <c>null</c> when the vault file does not exist.</returns>
-    /// <exception cref="VaultException">Thrown when the file exists but cannot be read.</exception>
+    /// <exception cref="VaultException">
+    /// Thrown when the file exists but cannot be read, or is larger than the configured maximum size.
+    /// </exception>
     public async Task<byte[]?> ReadAsync(CancellationToken cancellationToken)
     {
         if (!Exists)
@@ -31,7 +42,35 @@ internal sealed class VaultFileStore(string path, bool atomicWrites)
 
         try
         {
-            return await File.ReadAllBytesAsync(path, cancellationToken);
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.CanSeek && stream.Length > maxBytes)
+            {
+                throw new VaultException($"Vault file '{path}' is larger than {maxBytes} bytes");
+            }
+
+            using var buffer = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, maxBytes) : 0);
+            var chunk = new byte[81920];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                if (buffer.Length + read > maxBytes)
+                {
+                    throw new VaultException($"Vault file '{path}' is larger than {maxBytes} bytes");
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            return buffer.ToArray();
+        }
+        catch (FileNotFoundException)
+        {
+            // The file was removed after the existence check; treat it as missing.
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
         }
         catch (IOException ex)
         {
