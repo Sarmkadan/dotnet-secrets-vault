@@ -164,6 +164,8 @@ public sealed class FileSecretsVault : ISecretsVault
             throw new VaultException($"Vault header has an invalid key length {header.KeyLength}");
         }
 
+        kdf = ApplyHeaderIterations(kdf, header);
+
         var salt = DecodeHeaderField(header.Salt, "salt");
         var checkValue = DecodeHeaderField(header.CheckValue, "check value");
 
@@ -180,6 +182,30 @@ public sealed class FileSecretsVault : ISecretsVault
         }
 
         return new FileSecretsVault(options, masterKey, document, store, cipher, kdf);
+    }
+
+    /// <summary>
+    /// Returns the KDF that must be used to open a vault with the given header. For a
+    /// <see cref="Pbkdf2KeyDerivation"/> whose iteration count differs from the header's <c>kdfIterations</c>,
+    /// a new instance using the header's count is returned so the key is derived as it was when the file was written.
+    /// Other KDFs, and headers without an iteration count, return <paramref name="kdf"/> unchanged.
+    /// </summary>
+    /// <exception cref="VaultException">Thrown when the header's iteration count is below the PBKDF2 minimum.</exception>
+    private static IKeyDerivation ApplyHeaderIterations(IKeyDerivation kdf, VaultHeader header)
+    {
+        if (kdf is not Pbkdf2KeyDerivation pbkdf2 || header.KdfIterations is not { } iterations || iterations == pbkdf2.Iterations)
+        {
+            return kdf;
+        }
+
+        try
+        {
+            return new Pbkdf2KeyDerivation(iterations);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new VaultException($"Vault header has an invalid KDF iteration count {iterations}", ex);
+        }
     }
 
     /// <summary>

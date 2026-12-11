@@ -338,11 +338,12 @@ The header records the KDF's `AlgorithmId`. When the vault is opened, the config
 with PBKDF2 and opened with a KDF whose `AlgorithmId` is `fake-kdf` throws with the message
 `Vault was created with KDF 'pbkdf2-sha256' but the configured KDF is 'fake-kdf'`.
 
-The iteration count is not part of that check. The header stores `kdfIterations`, but on open the vault
-derives the key with the iterations of the KDF you configured. If they differ, the derived key is wrong and
-`OpenAsync` throws `Wrong passphrase or corrupt vault header`, even when the passphrase is correct. Changing
-the iteration count of an existing vault therefore means creating a new vault file with the new settings
-and copying the secrets across, as described for the cipher above.
+The iteration count is not part of that check. For a `Pbkdf2KeyDerivation`, the header's `kdfIterations` is
+used on open when it differs from the configured count, so a vault created with one count opens with a
+`Pbkdf2KeyDerivation` configured with another. The key is derived with the header's count, and
+`RotateAsync` keeps that count in the rewritten header. If the header's count is below 1,000, `OpenAsync`
+throws a `VaultException` with the message `Vault header has an invalid KDF iteration count {n}`. Other KDFs
+still derive the key with their own configured settings.
 
 ### File format
 
