@@ -64,8 +64,11 @@ public sealed class VaultDocument
     /// <returns>The parsed document. <see cref="Secrets"/> uses a case-sensitive comparer.</returns>
     /// <exception cref="VaultException">
     /// Thrown when the bytes are not valid JSON, when the header is missing, when the header version is not
-    /// <see cref="VaultHeader.CurrentVersion"/>, or when the secrets map is missing.
-    /// The exception message never includes file contents.
+    /// <see cref="VaultHeader.CurrentVersion"/>, when a header field is missing or out of range (<c>kdf</c>,
+    /// <c>cipher</c>, <c>salt</c> and <c>checkValue</c> must be non-empty, <c>keyLength</c> must be 16, 24 or 32,
+    /// and <c>kdfIterations</c>, when present, must be positive), when the secrets map is missing, or when a
+    /// secret has a blank name or a null value.
+    /// The exception message names the offending field but never includes file contents.
     /// </exception>
     public static VaultDocument Deserialize(ReadOnlySpan<byte> json)
     {
@@ -96,9 +99,24 @@ public sealed class VaultDocument
                 $"Unsupported vault file version {document.Header.Version}; expected {VaultHeader.CurrentVersion}");
         }
 
+        ValidateHeader(document.Header);
+
         if (document.Secrets is null)
         {
             throw new VaultException("Vault file has no secrets map");
+        }
+
+        foreach (var (name, value) in document.Secrets)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                throw new VaultException("Vault file contains a secret with a blank name");
+            }
+
+            if (value is null)
+            {
+                throw new VaultException($"Vault file secret '{name}' has no value");
+            }
         }
 
         return new VaultDocument
@@ -106,5 +124,38 @@ public sealed class VaultDocument
             Header = document.Header,
             Secrets = new Dictionary<string, string>(document.Secrets, StringComparer.Ordinal),
         };
+    }
+
+    private static void ValidateHeader(VaultHeader header)
+    {
+        if (string.IsNullOrEmpty(header.KdfAlgorithmId))
+        {
+            throw new VaultException("Vault header field 'kdf' is missing or empty");
+        }
+
+        if (string.IsNullOrEmpty(header.CipherAlgorithmId))
+        {
+            throw new VaultException("Vault header field 'cipher' is missing or empty");
+        }
+
+        if (string.IsNullOrEmpty(header.Salt))
+        {
+            throw new VaultException("Vault header field 'salt' is missing or empty");
+        }
+
+        if (string.IsNullOrEmpty(header.CheckValue))
+        {
+            throw new VaultException("Vault header field 'checkValue' is missing or empty");
+        }
+
+        if (header.KeyLength is not (16 or 24 or 32))
+        {
+            throw new VaultException("Vault header field 'keyLength' must be 16, 24 or 32");
+        }
+
+        if (header.KdfIterations is { } iterations && iterations <= 0)
+        {
+            throw new VaultException("Vault header field 'kdfIterations' must be greater than zero when present");
+        }
     }
 }

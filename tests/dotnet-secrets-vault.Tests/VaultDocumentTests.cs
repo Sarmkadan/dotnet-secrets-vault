@@ -1,5 +1,7 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace DotnetSecretsVault.Tests;
 
@@ -82,14 +84,80 @@ public sealed class VaultDocumentTests
     [Fact]
     public void Deserialize_SecretsAreCaseSensitive_KeepsBothKeys()
     {
-        var bytes = Encoding.UTF8.GetBytes(
-            "{\"header\":{\"version\":" + VaultHeader.CurrentVersion + "},\"secrets\":{\"A\":\"first\",\"a\":\"second\"}}");
+        var bytes = new VaultDocument
+        {
+            Header = CreateHeader(),
+            Secrets = new Dictionary<string, string> { ["A"] = "first", ["a"] = "second" },
+        }.Serialize();
 
         var document = VaultDocument.Deserialize(bytes);
 
         Assert.Equal(2, document.Secrets.Count);
         Assert.Equal("first", document.Secrets["A"]);
         Assert.Equal("second", document.Secrets["a"]);
+    }
+
+    [Theory]
+    [InlineData("salt", "\"\"")]
+    [InlineData("checkValue", "\"\"")]
+    [InlineData("keyLength", "0")]
+    [InlineData("keyLength", "4096")]
+    [InlineData("kdf", "\"\"")]
+    [InlineData("cipher", "\"\"")]
+    [InlineData("kdfIterations", "-1")]
+    public void Deserialize_InvalidHeaderField_ThrowsVaultException(string field, string jsonValue)
+    {
+        var bytes = MutateValidDocument(root => root["header"]!.AsObject()[field] = JsonNode.Parse(jsonValue));
+
+        var ex = Assert.Throws<VaultException>(() => VaultDocument.Deserialize(bytes));
+
+        Assert.Contains($"'{field}'", ex.Message);
+    }
+
+    [Fact]
+    public void Deserialize_NullSecretValue_ThrowsVaultException()
+    {
+        var bytes = MutateValidDocument(root => root["secrets"]!.AsObject()["A"] = null);
+
+        var ex = Assert.Throws<VaultException>(() => VaultDocument.Deserialize(bytes));
+
+        Assert.Contains("secret 'A' has no value", ex.Message);
+    }
+
+    [Fact]
+    public void Deserialize_ValidDocument_StillRoundTrips()
+    {
+        var document = new VaultDocument
+        {
+            Header = CreateHeader(),
+            Secrets = new Dictionary<string, string> { ["ApiKey"] = "c2VjcmV0LWJsb2I=" },
+        };
+
+        var roundTripped = VaultDocument.Deserialize(document.Serialize());
+
+        Assert.Equal(document.Header, roundTripped.Header);
+        Assert.Equal(document.Secrets, roundTripped.Secrets);
+    }
+
+    private static byte[] MutateValidDocument(Action<JsonNode> mutate)
+    {
+        var header = VaultHeader.Create(
+            new Pbkdf2KeyDerivation(),
+            new AesGcmSecretCipher(),
+            RandomNumberGenerator.GetBytes(16),
+            32,
+            RandomNumberGenerator.GetBytes(16),
+            100_000);
+
+        var root = JsonNode.Parse(new VaultDocument
+        {
+            Header = header,
+            Secrets = new Dictionary<string, string> { ["ApiKey"] = "c2VjcmV0LWJsb2I=" },
+        }.Serialize())!;
+
+        mutate(root);
+
+        return Encoding.UTF8.GetBytes(root.ToJsonString());
     }
 
     private static VaultHeader CreateHeader()
