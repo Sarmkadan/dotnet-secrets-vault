@@ -462,7 +462,7 @@ public sealed class FileSecretsVault : ISecretsVault
         try
         {
             var salt = _kdf.GenerateSalt();
-            var newKey = _kdf.DeriveKey(newPassphrase, salt, _options.KeyLength);
+            var newKey = _kdf.DeriveKey(newPassphrase, salt, _document.Header.KeyLength);
             var committed = false;
 
             try
@@ -496,7 +496,7 @@ public sealed class FileSecretsVault : ISecretsVault
                     _kdf,
                     _cipher,
                     salt,
-                    _options.KeyLength,
+                    _document.Header.KeyLength,
                     checkValue,
                     (_kdf as Pbkdf2KeyDerivation)?.Iterations);
 

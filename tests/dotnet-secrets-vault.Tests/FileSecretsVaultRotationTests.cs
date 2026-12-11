@@ -87,6 +87,39 @@ public sealed class FileSecretsVaultRotationTests : IDisposable
     }
 
     [Fact]
+    public async Task RotateAsync_OpenedWithDifferentKeyLength_KeepsFileKeyLength()
+    {
+        var options = CreateOptions(OldPassphrase);
+        options.KeyLength = 16;
+        await using (var vault = await FileSecretsVault.OpenAsync(options))
+        {
+            await vault.SetAsync("A", "x");
+        }
+
+        var reopenOptions = CreateOptions(OldPassphrase);
+        reopenOptions.KeyLength = 32;
+        await RotateVaultAsync(reopenOptions, NewPassphrase);
+
+        var document = VaultDocument.Deserialize(await File.ReadAllBytesAsync(options.FilePath));
+        Assert.Equal(16, document.Header.KeyLength);
+
+        await using var reopened = await FileSecretsVault.OpenAsync(CreateOptions(NewPassphrase));
+        Assert.Equal("x", await reopened.GetAsync("A"));
+    }
+
+    [Fact]
+    public async Task RotateAsync_DefaultKeyLength_Stays32()
+    {
+        var options = CreateOptions(OldPassphrase);
+        await SeedAsync(options);
+
+        await RotateVaultAsync(options, NewPassphrase);
+
+        var document = VaultDocument.Deserialize(await File.ReadAllBytesAsync(options.FilePath));
+        Assert.Equal(32, document.Header.KeyLength);
+    }
+
+    [Fact]
     public async Task DisposeAsync_ThenGetAsync_ThrowsObjectDisposedException()
     {
         var options = CreateOptions(OldPassphrase);
