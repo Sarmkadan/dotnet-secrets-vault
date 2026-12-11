@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace DotnetSecretsVault;
@@ -25,21 +26,8 @@ public static class ServiceCollectionExtensions
 
         services.AddOptions<SecretsVaultOptions>()
             .Configure(configure)
-            .Validate(
-                o =>
-                {
-                    try
-                    {
-                        SecretsVaultOptionsValidator.Validate(o);
-                        return true;
-                    }
-                    catch (ArgumentException)
-                    {
-                        return false;
-                    }
-                },
-                "SecretsVaultOptions is invalid")
             .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SecretsVaultOptions>, SecretsVaultOptionsValidation>());
 
         services.AddSingleton<ISecretsVault>(sp =>
         {
