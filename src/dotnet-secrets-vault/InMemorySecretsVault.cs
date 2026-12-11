@@ -31,6 +31,7 @@ public sealed class InMemorySecretsVault : ISecretsVault
     public Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Utf16Guard.ThrowIfInvalid(key, nameof(key));
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)
@@ -53,7 +54,9 @@ public sealed class InMemorySecretsVault : ISecretsVault
     public Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Utf16Guard.ThrowIfInvalid(key, nameof(key));
         ArgumentNullException.ThrowIfNull(value);
+        Utf16Guard.ThrowIfInvalid(value, nameof(value));
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)
@@ -77,6 +80,7 @@ public sealed class InMemorySecretsVault : ISecretsVault
     public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Utf16Guard.ThrowIfInvalid(key, nameof(key));
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)

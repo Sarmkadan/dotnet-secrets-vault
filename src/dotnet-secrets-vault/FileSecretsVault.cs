@@ -232,6 +232,7 @@ public sealed class FileSecretsVault : ISecretsVault
     public Task<string?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Utf16Guard.ThrowIfInvalid(key, nameof(key));
 
         return GetCoreAsync(key, cancellationToken);
     }
@@ -292,7 +293,9 @@ public sealed class FileSecretsVault : ISecretsVault
     public Task SetAsync(string key, string value, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Utf16Guard.ThrowIfInvalid(key, nameof(key));
         ArgumentNullException.ThrowIfNull(value);
+        Utf16Guard.ThrowIfInvalid(value, nameof(value));
 
         return SetCoreAsync(key, value, cancellationToken);
     }
@@ -360,6 +363,7 @@ public sealed class FileSecretsVault : ISecretsVault
     public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Utf16Guard.ThrowIfInvalid(key, nameof(key));
 
         return RemoveCoreAsync(key, cancellationToken);
     }
