@@ -17,7 +17,7 @@ public sealed class FileSecretsVault : ISecretsVault
     private readonly ISecretCipher? _cipher;
     private readonly IKeyDerivation? _kdf;
     private readonly SemaphoreSlim? _gate;
-    private bool _disposed;
+    private int _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileSecretsVault"/> class.
@@ -251,6 +251,7 @@ public sealed class FileSecretsVault : ISecretsVault
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            ThrowIfDisposed();
             if (!_document.Secrets.TryGetValue(key, out var encoded))
             {
                 return null;
@@ -311,6 +312,7 @@ public sealed class FileSecretsVault : ISecretsVault
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            ThrowIfDisposed();
             var plaintext = Encoding.UTF8.GetBytes(value);
             byte[] blob;
             try
@@ -377,6 +379,7 @@ public sealed class FileSecretsVault : ISecretsVault
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            ThrowIfDisposed();
             if (!_document.Secrets.Remove(key, out var removed))
             {
                 return false;
@@ -419,6 +422,7 @@ public sealed class FileSecretsVault : ISecretsVault
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            ThrowIfDisposed();
             return _document.Secrets.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
         }
         finally
@@ -461,6 +465,7 @@ public sealed class FileSecretsVault : ISecretsVault
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            ThrowIfDisposed();
             var salt = _kdf.GenerateSalt();
             var newKey = _kdf.DeriveKey(newPassphrase, salt, _document.Header.KeyLength);
             var committed = false;
@@ -547,29 +552,38 @@ public sealed class FileSecretsVault : ISecretsVault
     }
 
     /// <summary>
-    /// Releases the master key and the decrypted in-memory document, then disposes the lock.
-    /// Calling this method more than once has no further effect.
+    /// Waits for the operation in progress, if any, to finish, then zeroes the master key and clears the
+    /// decrypted in-memory document. Operations that start afterwards, or that are waiting for the lock,
+    /// throw <see cref="ObjectDisposedException"/>. Calling this method more than once has no further effect
+    /// and returns without waiting.
     /// </summary>
-    /// <returns>A completed task.</returns>
-    public ValueTask DisposeAsync()
+    /// <returns>A task that completes once the key and secrets have been cleared.</returns>
+    public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            return ValueTask.CompletedTask;
+            return;
         }
 
-        _disposed = true;
-
-        if (_masterKey is not null)
+        // The gate is not disposed: waiting operations must still be able to acquire it and observe the disposed state.
+        if (_gate is not null)
         {
-            CryptographicOperations.ZeroMemory(_masterKey);
-            _masterKey = null;
+            await _gate.WaitAsync();
         }
 
-        _document?.Secrets.Clear();
-        _gate?.Dispose();
+        try
+        {
+            if (_masterKey is not null)
+            {
+                CryptographicOperations.ZeroMemory(_masterKey);
+            }
 
-        return ValueTask.CompletedTask;
+            _document?.Secrets.Clear();
+        }
+        finally
+        {
+            _gate?.Release();
+        }
     }
 
     /// <summary>
@@ -577,6 +591,6 @@ public sealed class FileSecretsVault : ISecretsVault
     /// </summary>
     private void ThrowIfDisposed()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
     }
 }
