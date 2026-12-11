@@ -296,9 +296,26 @@ public sealed class FileSecretsVault : ISecretsVault
                 CryptographicOperations.ZeroMemory(plaintext);
             }
 
+            var hadPrevious = _document.Secrets.TryGetValue(key, out var previous);
             _document.Secrets[key] = Convert.ToBase64String(blob);
 
-            await SaveAsync(cancellationToken);
+            try
+            {
+                await SaveAsync(cancellationToken);
+            }
+            catch
+            {
+                if (hadPrevious)
+                {
+                    _document.Secrets[key] = previous!;
+                }
+                else
+                {
+                    _document.Secrets.Remove(key);
+                }
+
+                throw;
+            }
         }
         finally
         {
@@ -334,12 +351,21 @@ public sealed class FileSecretsVault : ISecretsVault
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (!_document.Secrets.Remove(key))
+            if (!_document.Secrets.Remove(key, out var removed))
             {
                 return false;
             }
 
-            await SaveAsync(cancellationToken);
+            try
+            {
+                await SaveAsync(cancellationToken);
+            }
+            catch
+            {
+                _document.Secrets[key] = removed!;
+                throw;
+            }
+
             return true;
         }
         finally
